@@ -101,26 +101,81 @@ struct PressState {
 
 // MARK: - Icon cache
 
+/// AppKit renders an app icon lazily, the first time it is drawn. While the system's icon cache is still cold
+/// (first use after a restart) that costs 10–25 ms per icon on the main thread: a page of them froze for half
+/// a second, a folder's worth froze its open animation. On a background queue the same icons take a fraction
+/// of a millisecond each, so that is where every icon is rasterised once, ahead of time.
 final class IconCache: @unchecked Sendable {
     static let shared = IconCache()
+
+    private let cond = NSCondition()
     private var cache: [String: NSImage] = [:]
-    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "LaunchpadBack.icons", qos: .userInitiated, attributes: .concurrent)
+
+    /// Pixel size icons are rasterised at: the largest icon the connected displays can show, enlarged as it is
+    /// while dragged (1.08×) plus a little room, rounded up to a power of two. First read on the main thread.
+    private static let pixels: Int = {
+        let need = NSScreen.screens.map { $0.frame.height * LPRatio.iconFrame * 1.15 * $0.backingScaleFactor }.max() ?? 256
+        var size = 64
+        while CGFloat(size) < need { size *= 2 }
+        return size
+    }()
 
     func icon(for app: AppEntry) -> NSImage {
-        lock.lock()
-        defer { lock.unlock() }
-        if let img = cache[app.id] { return img }
-        // Resolve symlinks (e.g. Safari on macOS 26+) so no alias arrow is drawn on the icon.
-        let img = NSWorkspace.shared.icon(forFile: app.url.resolvingSymlinksInPath().path)
-        img.size = NSSize(width: 256, height: 256)
-        cache[app.id] = img
+        cond.lock()
+        if let img = cache[app.id] { cond.unlock(); return img }
+        cond.unlock()
+        // Not rasterised yet: do it here rather than show nothing. (Only until the queue has caught up.)
+        let img = Self.rasterise(app, pixels: Self.pixels)
+        store(img, for: app.id)
         return img
     }
 
+    /// Rasterises every icon that is not ready yet. The `blocking` ones — what is on screen first — are waited
+    /// for (briefly), the rest follow in the background.
+    func prefetch(_ apps: [AppEntry], blocking: [AppEntry] = []) {
+        let pixels = Self.pixels
+        cond.lock()
+        let todo = apps.filter { cache[$0.id] == nil }
+        cond.unlock()
+        guard !todo.isEmpty else { return }
+        let first = Set(blocking.map(\.id))
+        let awaited = DispatchGroup()
+        for app in todo {
+            // Created where it is drawn — on the queue, not the main thread.
+            queue.async(group: first.contains(app.id) ? awaited : nil) {
+                self.store(Self.rasterise(app, pixels: pixels), for: app.id)
+            }
+        }
+        if !first.isEmpty { _ = awaited.wait(timeout: .now() + 0.25) }
+    }
+
     func clear() {
-        lock.lock()
+        cond.lock()
         cache.removeAll()
-        lock.unlock()
+        cond.unlock()
+    }
+
+    private func store(_ img: NSImage, for id: String) {
+        cond.lock()
+        cache[id] = img
+        cond.unlock()
+    }
+
+    /// One decoded bitmap instead of AppKit's lazily rendered icon, so drawing it costs a resample only.
+    private static func rasterise(_ app: AppEntry, pixels: Int) -> NSImage {
+        // Resolve symlinks (e.g. Safari on macOS 26+) so no alias arrow is drawn on the icon.
+        let source = NSWorkspace.shared.icon(forFile: app.url.resolvingSymlinksInPath().path)
+        // Display P3 keeps wide-gamut icons as they are; sRGB ones convert into it losslessly.
+        let space = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return source }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        source.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels), from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let cg = ctx.makeImage() else { return source }
+        return NSImage(cgImage: cg, size: NSSize(width: pixels, height: pixels))
     }
 }
 

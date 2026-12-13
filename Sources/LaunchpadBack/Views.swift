@@ -37,7 +37,7 @@ struct LaunchpadRootView: View {
         let mainCtx: Ctx = model.searchText.isEmpty ? .main : .search
 
         ZStack(alignment: .topLeading) {
-            BackgroundView(image: model.wallpaper, dim: folderOpen && !glass)
+            BackgroundView(dim: folderOpen && !glass)
                 .frame(width: size.width, height: size.height)
                 .clipped()
                 .opacity(model.shown ? 1 : 0)
@@ -78,8 +78,8 @@ struct LaunchpadRootView: View {
                 .multilineTextAlignment(.center)
                 .focused($titleFocused)
                 .focusEffectDisabled()
-                .frame(width: layout.titleRect.width, height: layout.titleRect.height)
-                .position(x: layout.titleRect.midX, y: layout.titleRect.midY)
+                .frame(width: layout.titleHitRect.width, height: layout.titleRect.height)
+                .position(x: layout.titleHitRect.midX, y: layout.titleRect.midY)
                 .opacity(model.folderExpanded ? 1 : 0)
                 .transition(.opacity)
             }
@@ -102,21 +102,15 @@ struct LaunchpadRootView: View {
 
 // MARK: - Background
 
+/// The desktop behind the window, blurred live. Whatever the desktop shows — pictures, aerial videos,
+/// dynamic wallpapers, the windows open behind it — on whichever display Launchpad opens, is always what
+/// ends up blurred, so the background can never fall out of step with it.
 struct BackgroundView: View {
-    let image: NSImage?
     let dim: Bool
 
     var body: some View {
         ZStack {
-            if let image {
-                Color.black
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                VisualEffectBackground()
-            }
+            VisualEffectBackground()
             Color.black.opacity(dim ? 0.2 : 0.05)
         }
     }
@@ -410,7 +404,9 @@ struct SearchField: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.leading, text.isEmpty ? 7 * k + 14 * k : 7 * k)   // caret sits after the glass icon
+            // The (transparent) icon keeps its place while the field is empty, so the caret already waits
+            // exactly where the text will go, after the glass icon.
+            .padding(.leading, 7 * k)
             .padding(.trailing, 7 * k)
             .opacity(on ? 1 : 0.001)   // idle: keep focus but hide the caret, like Launchpad
         }

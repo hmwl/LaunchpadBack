@@ -49,7 +49,6 @@ final class LaunchpadModel: ObservableObject {
     }
 
     // Environment
-    @Published var wallpaper: NSImage?
     @Published var dockInset: CGFloat = 70
     @Published var columns: Int
     @Published var rows: Int
@@ -200,7 +199,7 @@ final class LaunchpadModel: ObservableObject {
     func folderLayout(metrics m: GridMetrics, size: CGSize) -> FolderLayout? {
         guard let fid = openFolderID, let f = folder(fid) else { return nil }
         let extra = drag?.fromFolderID == fid ? 1 : 0
-        return FolderLayout.make(main: m, screen: size, appCount: f.apps.count + extra)
+        return FolderLayout.make(main: m, screen: size, appCount: f.apps.count + extra, title: f.name)
     }
 
     func openFolder(_ id: String) {
@@ -288,6 +287,19 @@ final class LaunchpadModel: ObservableObject {
         let saved = LayoutStore.load()
         pages = LayoutStore.build(apps: apps, saved: saved, capacity: mainCapacity)
         if saved == nil { save() }
+        // What the first page shows is ready before the window comes up; the rest follows in the background.
+        IconCache.shared.prefetch(apps, blocking: appsDrawn(on: 0))
+    }
+
+    /// The apps whose icons a page draws: its own, and the first nine of every folder tile.
+    private func appsDrawn(on page: Int) -> [AppEntry] {
+        guard pages.indices.contains(page) else { return [] }
+        return pages[page].flatMap { item -> [AppEntry] in
+            switch item {
+            case .app(let a): return [a]
+            case .folder(let f): return Array(f.apps.prefix(9))
+            }
+        }
     }
 
     func refreshApps() {
@@ -300,6 +312,7 @@ final class LaunchpadModel: ObservableObject {
     private func applyScan(_ apps: [AppEntry]) {
         guard drag == nil else { return }
         allApps = apps
+        IconCache.shared.prefetch(apps)   // new arrivals; a no-op for everything already rasterised
         let merged = LayoutStore.merge(pages: pages, apps: apps, capacity: mainCapacity)
         if merged != pages {
             pages = merged
@@ -571,7 +584,7 @@ final class LaunchpadModel: ObservableObject {
 
     /// Areas owned by real text fields.
     private func passthroughRect(metrics m: GridMetrics) -> [CGRect] {
-        if let l = folderLayout(metrics: m, size: viewSize) { return [l.titleRect] }
+        if let l = folderLayout(metrics: m, size: viewSize) { return [l.titleHitRect] }
         let k = min(1.3, max(0.8, viewSize.height / 982))
         let w = 250 * k, h = 24 * k
         return [CGRect(x: viewSize.width / 2 - w / 2, y: viewSize.height * LPRatio.searchY - h / 2, width: w, height: h)]
@@ -615,7 +628,7 @@ final class LaunchpadModel: ObservableObject {
 
     private func hitTest(_ pt: CGPoint, metrics m: GridMetrics, size: CGSize) -> HitTarget {
         if let fid = openFolderID, let layout = folderLayout(metrics: m, size: size) {
-            if !layout.panel.contains(pt) && !layout.titleRect.contains(pt) { return .outsideFolder }
+            if !layout.panel.contains(pt) && !layout.titleHitRect.contains(pt) { return .outsideFolder }
             if let h = hitItem(pt, ctx: .folder(fid), page: folderPage, grid: layout.grid) { return h }
             return .folderEmpty
         }

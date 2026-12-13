@@ -20,7 +20,7 @@
 | 方向键 / ⌘←→ / 回车 | 键盘选择、翻页、打开 |
 
 - 布局尺寸按 Apple 官方 macOS 15 截图的屏幕比例测量，任意分辨率一致
-- 背景为模糊后的当前桌面墙纸（支持 macOS 26 的 `.madesktop` 墙纸）
+- 背景为实时模糊的当前桌面：鼠标所在屏幕的壁纸（图片 / 航拍视频 / 动态壁纸均可）连同桌面上的窗口一起模糊成背景，多屏各自同步
 - Dock 菜单：网格大小（7×5 默认，可选 8×5 / 8×6 / 9×6 …）、快捷键、液态玻璃效果、登录时打开、重新扫描、重置布局
 - 布局保存在 `~/Library/Application Support/LaunchpadClassic/layout.json`
 
@@ -55,7 +55,7 @@ bash build.sh --dist        # 生成 build/启动台.zip（Apple 芯片 + Intel 
 ```
 Sources/LaunchpadBack/
   App.swift              入口、Dock 菜单、鼠标/键盘/滚动事件
-  WindowController.swift 全屏窗口、显示/隐藏、墙纸模糊
+  WindowController.swift 全屏窗口、显示/隐藏
   LaunchpadModel.swift   状态机：分页、拖拽、文件夹、搜索、键盘
   Views.swift            SwiftUI 视图（图标、文件夹、搜索框、页点、液态玻璃）
   GridMetrics.swift      按 macOS 15 实测比例计算的网格尺寸 / 命中测试

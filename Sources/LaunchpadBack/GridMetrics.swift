@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -108,12 +109,14 @@ struct FolderLayout {
     var cornerRadius: CGFloat
     var grid: GridMetrics
     var titleRect: CGRect
+    /// The part of the title strip that is the name itself: clicking it renames, the rest of the strip closes.
+    var titleHitRect: CGRect
     var titleFont: CGFloat
     var pageCount: Int
 
     /// Launchpad's open folder: frosted panel with the main grid's columns; its height shrinks to the
     /// number of rows actually used (full 5-row height only when the folder is full / paged).
-    static func make(main m: GridMetrics, screen: CGSize, appCount: Int) -> FolderLayout {
+    static func make(main m: GridMetrics, screen: CGSize, appCount: Int, title: String) -> FolderLayout {
         let W = max(screen.width, 200), H = max(screen.height, 200)
         let cell = CGSize(width: W * LPRatio.folderGridWidth / CGFloat(m.cols),
                           height: H * LPRatio.folderGridHeight / CGFloat(max(5, m.rows)))
@@ -137,7 +140,12 @@ struct FolderLayout {
         let titleCenterY = panel.minY - H * (LPRatio.panelY - LPRatio.folderTitleY)
         let titleRect = CGRect(x: W * 0.25, y: titleCenterY - titleFont * 0.75,
                                width: W * 0.5, height: titleFont * 1.5)
+        // Same font as the title field in Views.swift, so the hit area is the name's own width plus a little air.
+        let textWidth = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: titleFont, weight: .light)]).width
+        let hitWidth = min(titleRect.width, max(titleFont, (textWidth + titleFont * 0.8).rounded(.up)))
+        let titleHitRect = CGRect(x: titleRect.midX - hitWidth / 2, y: titleRect.minY, width: hitWidth, height: titleRect.height)
         return FolderLayout(panel: panel, cornerRadius: (W * LPRatio.panelRadius).rounded(),
-                            grid: grid, titleRect: titleRect, titleFont: titleFont, pageCount: pageCount)
+                            grid: grid, titleRect: titleRect, titleHitRect: titleHitRect,
+                            titleFont: titleFont, pageCount: pageCount)
     }
 }
