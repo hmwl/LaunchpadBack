@@ -16,7 +16,25 @@ struct WallpaperSpec: Equatable {
     var frame = 0
 
     /// Aerial ("dynamic video") wallpapers come back as a movie URL, everything else as an image.
+    ///
+    /// On macOS 26+ aerials are rendered by the system itself and `NSWorkspace.desktopImageURL`
+    /// reports a stale default picture for them, so the real asset is looked up through the
+    /// system's wallpaper store instead. While its video is still downloading, nil is returned and
+    /// the background falls back to the live blurred desktop.
     static func resolve(for screen: NSScreen) -> WallpaperSpec? {
+        if let desktop = storeDesktopChoice(for: screen),
+           let content = desktop["Content"] as? [String: Any],
+           let choices = content["Choices"] as? [[String: Any]],
+           let choice = choices.first,
+           (choice["Provider"] as? String) == "com.apple.wallpaper.choice.aerials" {
+            guard let blob = choice["Configuration"] as? Data,
+                  let config = try? PropertyListSerialization.propertyList(from: blob, options: [], format: nil) as? [String: Any],
+                  let asset = config["assetID"] as? String else { return nil }
+            let video = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/com.apple.wallpaper/aerials/videos/\(asset).mov")
+            guard FileManager.default.fileExists(atPath: video.path) else { return nil }
+            return WallpaperSpec(url: video, kind: .video)
+        }
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
         let type = UTType(filenameExtension: url.pathExtension)
         if type?.conforms(to: .movie) == true { return WallpaperSpec(url: url, kind: .video) }
@@ -24,6 +42,28 @@ struct WallpaperSpec: Equatable {
             return WallpaperSpec(url: url, kind: .image, frame: WallpaperImage.currentFrame(of: url))
         }
         return nil
+    }
+
+    /// The desktop choice the wallpaper store holds for this display (per-display first, then the
+    /// all-displays fallback); nil when the store cannot be read or has no desktop choice.
+    private static func storeDesktopChoice(for screen: NSScreen) -> [String: Any]? {
+        let store = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/com.apple.wallpaper/Store/Index.plist")
+        guard let data = try? Data(contentsOf: store),
+              let root = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else { return nil }
+        if let uuid = displayUUID(for: screen),
+           let displays = root["Displays"] as? [String: Any],
+           let entry = displays[uuid] as? [String: Any],
+           let desktop = entry["Desktop"] as? [String: Any] {
+            return desktop
+        }
+        return (root["AllSpacesAndDisplays"] as? [String: Any])?["Desktop"] as? [String: Any]
+    }
+
+    private static func displayUUID(for screen: NSScreen) -> String? {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+        return (CFUUIDCreateString(nil, uuid) as String).uppercased()
     }
 }
 
