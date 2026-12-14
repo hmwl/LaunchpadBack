@@ -32,6 +32,9 @@ final class LaunchpadModel: ObservableObject {
     @Published var liquidGlass = UserDefaults.standard.bool(forKey: "liquidGlass")
     /// Folder panel fully expanded (false while it morphs out of / back into its icon).
     @Published var folderExpanded = false
+    /// Close: the panel dissolves over the last stretch, while it is already sitting on its tile —
+    /// otherwise the overlay's removal reads as the tile being stamped in.
+    @Published var folderVanishing = false
     /// Frame of the opened folder's tile on the page (the morph's start / end point).
     var folderIconRect: CGRect = .zero
 
@@ -52,6 +55,21 @@ final class LaunchpadModel: ObservableObject {
     @Published var dockInset: CGFloat = 70
     @Published var columns: Int
     @Published var rows: Int
+    /// Background shows the screen's system wallpaper instead of the live desktop (Dock menu, on by default).
+    @Published var useWallpaper = UserDefaults.standard.object(forKey: "useWallpaper") as? Bool ?? true
+    /// Resolved for the screen the launcher opens on, on every show.
+    @Published var wallpaperSpec: WallpaperSpec?
+
+    func setUseWallpaper(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "useWallpaper")
+        useWallpaper = on
+    }
+
+    func refreshWallpaper(for screen: NSScreen) {
+        guard useWallpaper else { return }
+        let spec = WallpaperSpec.resolve(for: screen)
+        if spec != wallpaperSpec { wallpaperSpec = spec }
+    }
 
     var folderNameEditing = false
     weak var controller: WindowController?
@@ -216,20 +234,14 @@ final class LaunchpadModel: ObservableObject {
         folderPage = 0
         pageOffset = 0
         selectedSlot = nil
-        if glassActive {
-            // Glass: the panel is born at the folder tile's frame, then morphs open.
-            folderExpanded = false
-            openFolderID = id
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 10_000_000)
-                guard let self, self.openFolderID == id else { return }
-                withAnimation(.smooth(duration: 0.3)) { self.folderExpanded = true }
-            }
-        } else {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.92)) {
-                openFolderID = id
-                folderExpanded = true
-            }
+        // Both looks share one animation: the panel is born at the folder tile's frame, then springs open.
+        folderExpanded = false
+        folderVanishing = false
+        openFolderID = id
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            guard let self, self.openFolderID == id else { return }
+            withAnimation(.spring(duration: 0.32, bounce: 0.12)) { self.folderExpanded = true }
         }
     }
 
@@ -237,26 +249,23 @@ final class LaunchpadModel: ObservableObject {
         guard let id = openFolderID else { return }
         endFolderRename()
         selectedSlot = nil
-        if animated && glassActive {
-            // Glass: morph back into the tile, then drop the overlay.
-            withAnimation(.smooth(duration: 0.26)) { folderExpanded = false }
+        if animated {
+            // Same for both looks: spring the panel back into the tile, dissolving over the last
+            // stretch so it melts into the tile instead of being stamped onto it.
+            withAnimation(.spring(duration: 0.28, bounce: 0.1)) { folderExpanded = false }
+            withAnimation(.easeIn(duration: 0.12).delay(0.2)) { folderVanishing = true }
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 270_000_000)
+                try? await Task.sleep(nanoseconds: 380_000_000)
                 guard let self, self.openFolderID == id, !self.folderExpanded else { return }
                 self.openFolderID = nil
                 self.folderPage = 0
                 self.pageOffset = 0
+                self.folderVanishing = false
             }
         } else {
-            if animated {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.95)) {
-                    openFolderID = nil
-                    folderExpanded = false
-                }
-            } else {
-                openFolderID = nil
-                folderExpanded = false
-            }
+            openFolderID = nil
+            folderExpanded = false
+            folderVanishing = false
             folderPage = 0
             pageOffset = 0
         }
@@ -368,6 +377,7 @@ final class LaunchpadModel: ObservableObject {
         searchEngaged = false
         openFolderID = nil
         folderExpanded = false
+        folderVanishing = false
         folderNameEditing = false
         isEditing = false
         optionEditing = false

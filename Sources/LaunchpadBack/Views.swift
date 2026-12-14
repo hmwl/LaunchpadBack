@@ -17,7 +17,6 @@ struct LaunchpadRootView: View {
 
     @ObservedObject var model: LaunchpadModel
     @FocusState private var searchFocused: Bool
-    @FocusState private var titleFocused: Bool
 
     var body: some View {
         GeometryReader { geo in
@@ -25,7 +24,6 @@ struct LaunchpadRootView: View {
         }
         .ignoresSafeArea()
         .onChange(of: model.focusSearchToken) { _, _ in searchFocused = true }
-        .onChange(of: titleFocused) { _, v in model.folderNameEditing = v }
     }
 
     @ViewBuilder
@@ -37,20 +35,20 @@ struct LaunchpadRootView: View {
         let mainCtx: Ctx = model.searchText.isEmpty ? .main : .search
 
         ZStack(alignment: .topLeading) {
-            BackgroundView(dim: folderOpen && !glass)
+            BackgroundView(model: model)
                 .frame(width: size.width, height: size.height)
                 .clipped()
                 .opacity(model.shown ? 1 : 0)
 
-            // Main page: fades away entirely while a folder is open (as in Launchpad).
+            // Main page: gone while a folder is open — the same backdrop as always, with no other
+            // content on it. Only the opened folder's tile slot is remembered (a “ghost” spot the
+            // panel later returns into; the tile itself slips back under the dissolving panel).
             Group {
                 PagesView(model: model, ctx: mainCtx, metrics: m, size: size)
                 PageDots(count: model.pageCount(mainCtx), current: model.activePage(for: mainCtx), dark: false)
                     .position(x: size.width / 2, y: size.height * LPRatio.dotsY)
             }
-            .blur(radius: folderOpen && glass ? 22 : 0)
-            .opacity(folderOpen ? (glass ? 0.5 : 0) : 1)
-            .scaleEffect(folderOpen && glass ? 0.97 : 1)
+            .opacity(folderOpen ? 0 : 1)
             .scaleEffect(model.shown ? 1 : 1.1)
             .opacity(model.shown ? 1 : 0)
             .allowsHitTesting(false)
@@ -58,30 +56,14 @@ struct LaunchpadRootView: View {
             SearchField(text: $model.searchText, focus: $searchFocused, scale: size.height / 982, active: model.searchEngaged, glass: glass)
                 .position(x: size.width / 2, y: size.height * LPRatio.searchY)
                 .opacity(folderOpen ? 0 : 1)
+                .scaleEffect(model.shown ? 1 : 1.1)
                 .opacity(model.shown ? 1 : 0)
                 .allowsHitTesting(!folderOpen)
 
             if let fid = model.openFolderID, let layout {
                 FolderOverlayView(model: model, folderID: fid, layout: layout, size: size,
                                   glass: glass, expanded: model.folderExpanded, iconRect: model.folderIconRect)
-                    .allowsHitTesting(false)
-                    .transition(glass ? AnyTransition.identity
-                                      : AnyTransition.scale(scale: 0.08, anchor: model.folderAnchor).combined(with: .opacity))
-
-                TextField("", text: Binding(
-                    get: { model.folder(fid)?.name ?? "" },
-                    set: { model.renameFolder(fid, to: $0) }
-                ))
-                .textFieldStyle(.plain)
-                .font(.system(size: layout.titleFont, weight: .light))
-                .foregroundStyle(Color.white.opacity(0.9))
-                .multilineTextAlignment(.center)
-                .focused($titleFocused)
-                .focusEffectDisabled()
-                .frame(width: layout.titleHitRect.width, height: layout.titleRect.height)
-                .position(x: layout.titleHitRect.midX, y: layout.titleRect.midY)
-                .opacity(model.folderExpanded ? 1 : 0)
-                .transition(.opacity)
+                    .opacity(model.shown ? (model.folderVanishing ? 0 : 1) : 0)
             }
 
             if let d = model.drag {
@@ -102,31 +84,19 @@ struct LaunchpadRootView: View {
 
 // MARK: - Background
 
-/// The desktop behind the window, blurred live. Whatever the desktop shows — pictures, aerial videos,
-/// dynamic wallpapers, the windows open behind it — on whichever display Launchpad opens, is always what
-/// ends up blurred, so the background can never fall out of step with it.
+/// What sits behind the icons: by default the system wallpaper of this screen — pictures, dynamic
+/// wallpapers and aerial videos all follow what the system is showing, but none of the desktop's
+/// windows or icons leak into it. With “使用壁纸” turned off in the Dock menu, it is the live blurred
+/// desktop behind the window, as before.
 struct BackgroundView: View {
-    let dim: Bool
+    @ObservedObject var model: LaunchpadModel
 
     var body: some View {
         ZStack {
-            VisualEffectBackground()
-            Color.black.opacity(dim ? 0.2 : 0.05)
+            WallpaperSurface(useWallpaper: model.useWallpaper, spec: model.wallpaperSpec, active: model.shown)
+            Color.black.opacity(0.05)
         }
     }
-}
-
-struct VisualEffectBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = .fullScreenUI
-        v.blendingMode = .behindWindow
-        v.state = .active
-        v.appearance = NSAppearance(named: .darkAqua)
-        return v
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 // MARK: - Pages
@@ -148,7 +118,11 @@ struct PagesView: View {
             let t = tl.date.timeIntervalSinceReferenceDate
             ZStack(alignment: .topLeading) {
                 ForEach(Array(lo...hi), id: \.self) { p in
-                    GridPageView(entries: model.displayEntries(ctx: ctx, page: p),
+                    // The opened folder's tile is not drawn — its slot stays empty until it returns.
+                    // On close it slips back in under the still-dissolving panel, so the hand-off
+                    // never blinks; nothing about it fades.
+                    GridPageView(entries: model.displayEntries(ctx: ctx, page: p)
+                                    .filter { $0.item.id != model.openFolderID || model.folderVanishing },
                                  metrics: metrics,
                                  visuals: model.visuals(ctx: ctx, page: p, time: t))
                         .offset(x: CGFloat(p - page) * size.width + offset)
@@ -448,6 +422,7 @@ struct PageDots: View {
 
 struct FolderOverlayView: View {
     @ObservedObject var model: LaunchpadModel
+    @FocusState private var titleFocused: Bool
     let folderID: String
     let layout: FolderLayout
     let size: CGSize
@@ -463,11 +438,10 @@ struct FolderOverlayView: View {
         let lo = max(0, page - 1)
         let hi = max(lo, min(count - 1, page + 1))
         let full = layout.panel
-        // Glass mode morphs the panel out of / into the folder tile.
-        let panel = (glass && !expanded && iconRect != .zero) ? iconRect : full
-        let radius = (glass && !expanded) ? panel.width * 0.225 : layout.cornerRadius
+        // Both looks: the panel is born at the folder tile's frame, morphs open, and shrinks back into it.
+        let panel = (!expanded && iconRect != .zero) ? iconRect : full
+        let radius = !expanded ? panel.width * 0.225 : layout.cornerRadius
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let fullShape = RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous)
         let grid: GridMetrics = {
             var g = layout.grid
             g.darkLabels = !glass
@@ -479,8 +453,10 @@ struct FolderOverlayView: View {
                 if glass {
                     GlassSurface(shape: shape, clear: true, tint: Color.white.opacity(0.04), fallbackOpacity: 0.5)
                 } else {
+                    // Frosted, not a flat white slab: whatever lies below shows through softly.
                     shape
-                        .fill(Color.white.opacity(0.58))
+                        .fill(.ultraThinMaterial)
+                        .overlay(shape.fill(Color.white.opacity(0.12)))
                         .overlay(shape.strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.18), radius: 20, y: 6)
                 }
@@ -501,23 +477,42 @@ struct FolderOverlayView: View {
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
             }
             .mask {
+                // Clipped by the panel as it morphs, so the icons can never leak outside it before
+                // the frame has grown around them.
                 ZStack(alignment: .topLeading) {
                     Color.clear
-                    fullShape
-                        .frame(width: full.width, height: full.height)
-                        .position(x: full.midX, y: full.midY)
+                    shape
+                        .frame(width: panel.width, height: panel.height)
+                        .position(x: panel.midX, y: panel.midY)
                 }
                 .frame(width: size.width, height: size.height)
             }
-            // Glass: the panel does the morph; icons just fade/settle in once it has mostly opened.
-            .scaleEffect(expanded ? 1 : (glass ? 0.96 : 0.3), anchor: model.folderAnchor)
-            .opacity(expanded ? 1 : 0)
-            .animation(glass ? (expanded ? .easeOut(duration: 0.18).delay(0.09) : .easeIn(duration: 0.1)) : nil,
+            // The panel does the morph; icons just fade/settle in once it has mostly opened.
+            .scaleEffect(!expanded ? 0.96 : 1, anchor: model.folderAnchor)
+            .opacity(!expanded ? 0 : 1)
+            .animation(expanded ? .easeOut(duration: 0.2).delay(0.05) : .easeIn(duration: 0.12),
                        value: expanded)
 
             PageDots(count: count, current: page, dark: !glass)
                 .position(x: full.midX, y: full.maxY - size.height * 0.028)
-                .opacity(expanded ? 1 : 0)
+                .opacity(!expanded ? 0 : 1)
+
+            // The title lives inside the overlay so it morphs with the panel, appearing once it has
+            // mostly opened.
+            TextField("", text: Binding(
+                get: { model.folder(folderID)?.name ?? "" },
+                set: { model.renameFolder(folderID, to: $0) }
+            ))
+            .textFieldStyle(.plain)
+            .font(.system(size: layout.titleFont, weight: .light))
+            .foregroundStyle(Color.white.opacity(0.9))
+            .multilineTextAlignment(.center)
+            .focused($titleFocused)
+            .focusEffectDisabled()
+            .frame(width: layout.titleHitRect.width, height: layout.titleRect.height)
+            .position(x: layout.titleHitRect.midX, y: layout.titleRect.midY)
+            .opacity(expanded ? 1 : 0)
+            .onChange(of: titleFocused) { _, v in model.folderNameEditing = v }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }

@@ -52,6 +52,7 @@ final class WindowController {
         let dock = max(0, screen.visibleFrame.minY - screen.frame.minY)
         model.dockInset = max(dock, 16)
         model.viewSize = screen.frame.size
+        model.refreshWallpaper(for: screen)
 
         if !isVisible { model.prepareForShow() }
         isVisible = true
@@ -80,9 +81,10 @@ final class WindowController {
     func hide(launching: Bool = false) {
         guard isVisible else { return }
         isVisible = false
-        withAnimation(.easeInOut(duration: 0.22)) { model.shown = false }
+        // The exit is the entrance played backwards — zooming back out to 1.1 — just a touch quicker.
+        withAnimation(.easeIn(duration: 0.2)) { model.shown = false }
         hideTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 235_000_000)
+            try? await Task.sleep(nanoseconds: 215_000_000)
             guard let self, !Task.isCancelled else { return }
             self.window.orderOut(nil)
             NSApp.presentationOptions = []

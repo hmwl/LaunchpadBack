@@ -179,6 +179,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.addItem(glass)
 
+        let wallpaper = NSMenuItem(title: L10n.t("使用壁纸", "Use Wallpaper"), action: #selector(toggleWallpaper(_:)), keyEquivalent: "")
+        wallpaper.target = self
+        wallpaper.state = model.useWallpaper ? .on : .off
+        wallpaper.toolTip = L10n.t("以当前屏幕的系统壁纸作为背景（不含桌面图标和窗口，动态视频壁纸保持播放）",
+                                   "Use the current screen's system wallpaper as the background (no desktop icons or windows; video wallpapers keep playing)")
+        menu.addItem(wallpaper)
+
         menu.addItem(.separator())
 
         let login = NSMenuItem(title: L10n.t("登录时打开", "Open at Login"), action: #selector(toggleLogin(_:)), keyEquivalent: "")
@@ -199,6 +206,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleGlass(_ sender: NSMenuItem) {
         model.setLiquidGlass(!model.liquidGlass)
+    }
+
+    @objc private func toggleWallpaper(_ sender: NSMenuItem) {
+        model.setUseWallpaper(!model.useWallpaper)
     }
 
     @objc private func chooseGrid(_ sender: NSMenuItem) {
