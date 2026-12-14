@@ -102,6 +102,7 @@ final class WallpaperSurfaceView: NSView {
     private var looper: AVPlayerLooper?
     private var videoReady = false
     private var paperVisible = false
+    private var playbackStarted = false
     private var loadTask: Task<Void, Never>?
 
     override init(frame frameRect: NSRect) {
@@ -168,6 +169,7 @@ final class WallpaperSurfaceView: NSView {
         playerLayer.isHidden = true
         player = nil
         looper = nil
+        playbackStarted = false
         sync(animated: true)
 
         guard useWallpaper, let spec else { return }
@@ -239,7 +241,16 @@ final class WallpaperSurfaceView: NSView {
     }
 
     private func updatePlayback() {
-        if paperVisible && active { player?.play() } else { player?.pause() }
+        let shouldPlay = paperVisible && active
+        guard shouldPlay != playbackStarted else { return }
+        playbackStarted = shouldPlay
+        if shouldPlay {
+            // Every entry starts the wallpaper video over from its first frame.
+            player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            player?.play()
+        } else {
+            player?.pause()
+        }
     }
 }
 
