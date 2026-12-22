@@ -46,6 +46,12 @@ fi
 
 if [[ "$MODE" == "--install" ]]; then
   pkill -x 启动台 2>/dev/null || true
+  # The running instance restores the system gesture switches on SIGTERM, which takes a moment;
+  # wait for it to exit before replacing and reopening, or LaunchServices skips the relaunch.
+  for _ in {1..50}; do
+    pgrep -x 启动台 >/dev/null 2>&1 || break
+    sleep 0.1
+  done
   rm -rf "/Applications/启动台.app"
   cp -R "$APP" /Applications/
   touch "/Applications/启动台.app"
