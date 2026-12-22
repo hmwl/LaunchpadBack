@@ -38,7 +38,7 @@ struct LaunchpadRootView: View {
             BackgroundView(model: model)
                 .frame(width: size.width, height: size.height)
                 .clipped()
-                .opacity(model.shown ? 1 : 0)
+                .opacity((model.coverOpaque || model.shown) ? 1 : 0)
 
             // Main page: gone while a folder is open — the same backdrop as always, with no other
             // content on it. Only the opened folder's tile slot is remembered (a “ghost” spot the
@@ -93,7 +93,7 @@ struct BackgroundView: View {
 
     var body: some View {
         ZStack {
-            WallpaperSurface(useWallpaper: model.useWallpaper, spec: model.wallpaperSpec, active: model.shown)
+            WallpaperSurface(useWallpaper: model.useWallpaper, spec: model.wallpaperSpec, active: model.shown || model.coverOpaque)
             Color.black.opacity(0.05)
         }
     }

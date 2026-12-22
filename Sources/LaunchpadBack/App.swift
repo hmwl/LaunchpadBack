@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = LaunchpadModel()
     private var controller: WindowController!
     private var monitors: [Any] = []
+    private var signalSources: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
@@ -35,6 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         HotKeyManager.shared.onTrigger = { [weak self] in self?.controller.toggle() }
         HotKeyManager.shared.apply(HotKeyOption.current)
+
+        // Five-finger pinch opens, spread closes. While enabled the system's own five-finger gestures
+        // are suppressed; turning the gesture off or quitting restores them.
+        installTerminationHandlers()
+        applyGesturePreference()
 
         controller.show()
     }
@@ -55,6 +61,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        restoreSystemGesturesOnExit()
+    }
+
+    // MARK: Gesture preference
+
+    private func applyGesturePreference() {
+        if GestureSetting.isEnabled {
+            NativeAppsDisabler.shared.setEnabled(true)
+            GestureMonitor.shared.onPinchIn = { [weak self] in
+                guard let self else { return }
+                if DesktopReveal.shared.isRevealed {
+                    // 收回：先退出显示桌面，回到窗口（不打开启动台）。
+                    DesktopReveal.shared.restore()
+                    return
+                }
+                guard !self.controller.isVisible else { return }
+                self.controller.show()
+            }
+            GestureMonitor.shared.onSpreadOut = { [weak self] in
+                guard let self else { return }
+                if self.controller.isVisible {
+                    self.controller.hide()
+                } else if DesktopReveal.shared.isRevealed {
+                    DesktopReveal.shared.restore()
+                } else {
+                    // 启动台关闭时张开：显示桌面；再次收回才打开启动台。
+                    DesktopReveal.shared.reveal()
+                }
+            }
+            GestureMonitor.shared.start()
+        } else {
+            DesktopReveal.shared.restore()
+            GestureMonitor.shared.stop()
+            GestureMonitor.shared.onPinchIn = nil
+            GestureMonitor.shared.onSpreadOut = nil
+            NativeAppsDisabler.shared.setEnabled(false)
+        }
+    }
+
+    @objc private func toggleGesture(_ sender: NSMenuItem) {
+        GestureSetting.isEnabled = !GestureSetting.isEnabled
+        applyGesturePreference()
+        sender.state = GestureSetting.isEnabled ? .on : .off
+    }
+
+    /// Restores the system's own gesture settings when LaunchpadBack exits.
+    private func restoreSystemGesturesOnExit() {
+        DesktopReveal.shared.restore()
+        NativeAppsDisabler.shared.setEnabled(false)
+        GestureMonitor.shared.stop()
+    }
+
+    private func installTerminationHandlers() {
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.restoreSystemGesturesOnExit()
+                    exit(0)
+                }
+            }
+            source.resume()
+            signalSources.append(source)
+        }
+    }
 
     // MARK: Event monitors
 
@@ -167,6 +241,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             it.state = opt == current ? .on : .off
             hkMenu.addItem(it)
         }
+        hkMenu.addItem(.separator())
+        let gesture = NSMenuItem(title: L10n.t("手势", "Trackpad Gesture"), action: #selector(toggleGesture(_:)), keyEquivalent: "")
+        gesture.target = self
+        gesture.state = GestureSetting.isEnabled ? .on : .off
+        gesture.toolTip = L10n.t("四指或五指捏合/张开（默认开启）：启动台关闭时张开显示桌面、捏合回到窗口、再次捏合打开启动台；打开时张开关闭启动台。开启时会暂存并关闭系统自带的 App 浏览与显示桌面手势；关闭此手势或退出本应用后自动写回原设置（系统手势服务在重新登录后读取新值）。无需额外系统授权。",
+                                 "Four or five fingers pinch / spread (on by default): when Launchpad is closed, spread shows the desktop, pinch returns to your windows, and another pinch opens Launchpad; while open, spread closes it. While on, the system's App browser and Show Desktop gestures are saved and turned off; turning it off or quitting restores the original values (the system gesture service reloads them at next login). No extra permission needed.")
+        hkMenu.addItem(gesture)
         hkItem.submenu = hkMenu
         menu.addItem(hkItem)
 

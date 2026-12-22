@@ -23,6 +23,8 @@ final class LaunchpadModel: ObservableObject {
     @Published var drag: DragState?
     @Published var pressedID: String?
     @Published var shown = false
+    /// Keeps the wallpaper backdrop fully opaque from the very first frame of the open animation.
+    @Published var coverOpaque = false
     @Published var focusSearchToken = 0
     /// The user clicked into the search field (shows the highlighted/active look).
     @Published var searchEngaged = false
